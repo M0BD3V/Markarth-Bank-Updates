@@ -1,0 +1,37 @@
+name: Publicar instalador
+on:
+  push:
+    branches: ['envios/v*']
+permissions:
+  contents: write
+concurrency:
+  group: instalador-publico
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Verificar arquivos e publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#envios/}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "v$(sed -n 1p atualizacao.txt)" = "$tag"
+          test "$(sha256sum Markarth-Bank.exe | cut -d' ' -f1 | tr a-f A-F)" = "$(sed -n 2p atualizacao.txt)"
+          sed -n 3p atualizacao.txt | base64 -d > "$RUNNER_TEMP/signature"
+          { echo 'Markarth Bank'; head -n 2 atualizacao.txt; } | openssl dgst -sha256 -verify public.pem -signature "$RUNNER_TEMP/signature"
+          previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          if [[ -n "$previous" && "$(printf '%s\n' "$previous" "$tag" | sort -V | tail -1)" != "$tag" ]]; then
+            echo 'Já existe uma versão mais recente.'
+          elif ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" Markarth-Bank.exe atualizacao.txt --latest --target main --title "Markarth Bank $tag" --notes 'Windows x64 · Atualize pelo painel Inicialização do Markarth Bank. Na versão 1.0.0, abra este instalador uma vez. Guarde seu vínculo e seu código em privado.'
+          else
+            gh release view "$tag" --json isDraft --jq '.isDraft' | grep -qx false
+          fi
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME"
